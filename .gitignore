@@ -22,3 +22,5 @@ Thumbs.db
 circuits/.ato/
 circuits/build/
 .playwright-cli/
+
+node_modules/
