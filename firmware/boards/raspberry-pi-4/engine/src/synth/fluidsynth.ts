@@ -1,74 +1,33 @@
 /**
- * FluidSynth integration.
+ * FluidSynth integration via stdin shell commands.
  *
- * Manages a FluidSynth process for onboard sound synthesis.
- * The chord engine sends MIDI to a virtual ALSA port;
- * FluidSynth listens on that port and renders audio.
+ * We spawn FluidSynth and send commands directly through its stdin shell.
+ * No TCP server, no virtual MIDI ports, no aconnect, no CoreMIDI routing.
  *
- * Prerequisites on the Pi:
- *   sudo apt install fluidsynth fluid-soundfont-gm
+ * Commands: `noteon <chan> <note> <vel>`, `noteoff <chan> <note>`,
+ *           `cc <chan> <cc> <val>`, `prog <chan> <program>`
  *
- * Default GM soundfont lives at:
- *   /usr/share/sounds/sf2/FluidR3_GM.sf2
+ * The stdin pipe stays open for the lifetime of the engine, which also
+ * keeps the FluidSynth process alive.
+ *
+ * Prerequisites:
+ *   macOS:  brew install fluid-synth
+ *   Linux:  sudo apt install fluidsynth fluid-soundfont-gm
  */
 
 import { spawn, execSync, type ChildProcess } from 'node:child_process'
 import { existsSync } from 'node:fs'
-
-export interface FluidSynthConfig {
-  /** Path to soundfont file */
-  soundfont: string
-  /** Audio driver: 'alsa', 'pulseaudio', 'jack' */
-  audioDriver: string
-  /** Sample rate */
-  sampleRate: number
-  /** Audio buffer size */
-  bufferSize: number
-  /** Buffer count (periods) */
-  bufferCount: number
-  /** Gain (0.0 - 5.0) */
-  gain: number
-  /** Polyphony limit (keep low on Pi) */
-  polyphony: number
-  /** Virtual MIDI port name to listen on */
-  midiPortName: string
-}
-
-const DEFAULT_SOUNDFONT_PATHS = [
-  '/usr/share/sounds/sf2/FluidR3_GM.sf2',
-  '/usr/share/soundfonts/FluidR3_GM.sf2',
-  '/usr/share/sounds/sf2/default-GM.sf2',
-]
-
-function findSoundfont(): string {
-  for (const p of DEFAULT_SOUNDFONT_PATHS) {
-    if (existsSync(p)) return p
-  }
-  return DEFAULT_SOUNDFONT_PATHS[0] // will fail with a clear error
-}
-
-const DEFAULT_CONFIG: FluidSynthConfig = {
-  soundfont: findSoundfont(),
-  audioDriver: 'alsa',
-  sampleRate: 44100,
-  bufferSize: 256,
-  bufferCount: 2,
-  gain: 0.8,
-  polyphony: 32,
-  midiPortName: 'orchid-engine',
-}
+import type { PlatformConfig } from '../config/platform'
 
 export class FluidSynthManager {
   private process: ChildProcess | null = null
-  private config: FluidSynthConfig
+  private config: PlatformConfig
+  private ready = false
 
-  constructor(config?: Partial<FluidSynthConfig>) {
-    this.config = { ...DEFAULT_CONFIG, ...config }
+  constructor(config: PlatformConfig) {
+    this.config = config
   }
 
-  /**
-   * Check if FluidSynth is installed.
-   */
   static isAvailable(): boolean {
     try {
       execSync('which fluidsynth', { stdio: 'ignore' })
@@ -79,111 +38,148 @@ export class FluidSynthManager {
   }
 
   /**
-   * Start the FluidSynth daemon.
-   * It will create a MIDI input port that our engine connects to.
+   * Start FluidSynth and wait for it to be ready.
    */
-  start(): boolean {
-    if (this.process) {
-      console.warn('[fluidsynth] Already running')
-      return true
-    }
+  start(): Promise<boolean> {
+    return new Promise((resolve) => {
+      if (this.process) {
+        console.warn('[fluidsynth] Already running')
+        resolve(true)
+        return
+      }
 
-    if (!FluidSynthManager.isAvailable()) {
-      console.error(
-        '[fluidsynth] Not installed. Run:\n' +
-        '  sudo apt install fluidsynth fluid-soundfont-gm',
-      )
-      return false
-    }
+      if (!FluidSynthManager.isAvailable()) {
+        const installCmd = this.config.platform === 'macos'
+          ? 'brew install fluid-synth'
+          : 'sudo apt install fluidsynth fluid-soundfont-gm'
+        console.error(`[fluidsynth] Not installed. Run:\n  ${installCmd}`)
+        resolve(false)
+        return
+      }
 
-    if (!existsSync(this.config.soundfont)) {
-      console.error(
-        `[fluidsynth] Soundfont not found: ${this.config.soundfont}\n` +
-        '  Install with: sudo apt install fluid-soundfont-gm',
-      )
-      return false
-    }
+      if (!existsSync(this.config.soundfont)) {
+        const hint = this.config.platform === 'macos'
+          ? 'Download FluidR3_GM.sf2 and set LILYDECK_SOUNDFONT in .env'
+          : 'Install with: sudo apt install fluid-soundfont-gm'
+        console.error(`[fluidsynth] Soundfont not found: ${this.config.soundfont}\n  ${hint}`)
+        resolve(false)
+        return
+      }
 
-    const args = [
-      '--server',                               // run as server (no interactive shell)
-      '--no-shell',                              // no command prompt
-      '--audio-driver', this.config.audioDriver,
-      '--midi-driver', 'alsa_seq',               // ALSA sequencer for MIDI input
-      '--sample-rate', String(this.config.sampleRate),
-      '--audio-bufsize', String(this.config.bufferSize),
-      '--audio-bufcount', String(this.config.bufferCount),
-      '--gain', String(this.config.gain),
-      '--polyphony', String(this.config.polyphony),
-      '-o', `midi.alsa_seq.id=${this.config.midiPortName}`,
-      this.config.soundfont,
-    ]
+      const args = [
+        '-n',                                            // no MIDI input
+        '-a', this.config.audioDriver,                   // audio driver
+        '-r', String(this.config.sampleRate),             // sample rate
+        '-g', String(this.config.gain),                   // gain
+        '-z', String(this.config.bufferSize),             // audio buffer size
+        '-c', String(this.config.bufferCount),            // audio buffer count
+        '-o', `synth.polyphony=${this.config.polyphony}`, // polyphony
+        this.config.soundfont,
+      ]
 
-    console.log(`[fluidsynth] Starting: fluidsynth ${args.join(' ')}`)
+      console.log(`[fluidsynth] Starting: fluidsynth ${args.join(' ')}`)
 
-    this.process = spawn('fluidsynth', args, {
-      stdio: ['ignore', 'pipe', 'pipe'],
+      this.process = spawn('fluidsynth', args, {
+        stdio: ['pipe', 'pipe', 'pipe'],
+      })
+
+      this.process.stdin?.on('error', () => { })
+
+      // Wait for the ">" prompt which means FluidSynth is ready
+      let resolved = false
+      this.process.stdout?.on('data', (data: Buffer) => {
+        const text = data.toString()
+        if (!resolved && text.includes('>')) {
+          resolved = true
+          this.ready = true
+          resolve(true)
+        }
+        // Log non-prompt lines
+        for (const line of text.split('\n')) {
+          const trimmed = line.trim()
+          if (trimmed && trimmed !== '>' && !trimmed.startsWith('>')) {
+            console.log(`[fluidsynth] ${trimmed}`)
+          }
+        }
+      })
+
+      this.process.stderr?.on('data', (data: Buffer) => {
+        const line = data.toString().trim()
+        if (line) console.error(`[fluidsynth] ${line}`)
+      })
+
+      this.process.on('exit', (code) => {
+        console.log(`[fluidsynth] Exited with code ${code}`)
+        this.process = null
+        this.ready = false
+        if (!resolved) {
+          resolved = true
+          resolve(false)
+        }
+      })
+
+      // Timeout if FluidSynth never becomes ready
+      setTimeout(() => {
+        if (!resolved) {
+          resolved = true
+          // It might still work — the prompt detection could have missed
+          this.ready = this.process !== null
+          resolve(this.ready)
+        }
+      }, 5000)
     })
-
-    this.process.stdout?.on('data', (data: Buffer) => {
-      const line = data.toString().trim()
-      if (line) console.log(`[fluidsynth] ${line}`)
-    })
-
-    this.process.stderr?.on('data', (data: Buffer) => {
-      const line = data.toString().trim()
-      if (line) console.error(`[fluidsynth] ${line}`)
-    })
-
-    this.process.on('exit', (code) => {
-      console.log(`[fluidsynth] Exited with code ${code}`)
-      this.process = null
-    })
-
-    return true
   }
 
   /**
-   * Stop the FluidSynth process.
+   * Send a command to FluidSynth via stdin.
+   */
+  private send(cmd: string): void {
+    if (this.process?.stdin?.writable) {
+      this.process.stdin.write(cmd + '\n')
+    }
+  }
+
+  // ── MIDI output ───────────────────────────────────────────
+
+  sendNoteOn(channel: number, note: number, velocity: number): void {
+    this.send(`noteon ${channel} ${note} ${velocity}`)
+  }
+
+  sendNoteOff(channel: number, note: number): void {
+    this.send(`noteoff ${channel} ${note}`)
+  }
+
+  sendCC(channel: number, cc: number, value: number): void {
+    this.send(`cc ${channel} ${cc} ${value}`)
+  }
+
+  allNotesOff(channel: number): void {
+    this.send(`cc ${channel} 123 0`)
+  }
+
+  programChange(channel: number, program: number): void {
+    this.send(`prog ${channel} ${program}`)
+  }
+
+  /**
+   * Stop FluidSynth.
    */
   stop(): void {
     if (this.process) {
-      this.process.kill('SIGTERM')
-      this.process = null
+      this.send('quit')
+      setTimeout(() => {
+        if (this.process) {
+          this.process.kill('SIGTERM')
+          this.process = null
+        }
+      }, 500)
+      this.ready = false
       console.log('[fluidsynth] Stopped')
     }
   }
 
-  /**
-   * Get the ALSA MIDI port name to connect to.
-   * Use `aconnect` to wire the engine's virtual output to FluidSynth's input.
-   */
-  getMidiPortName(): string {
-    return this.config.midiPortName
-  }
-
-  /**
-   * Connect a virtual MIDI output port to FluidSynth's input
-   * using aconnect. Call after both ports are open.
-   */
-  connectMidiPort(sourcePortName: string): boolean {
-    try {
-      // Give FluidSynth a moment to register its ALSA port
-      execSync(
-        `sleep 1 && aconnect "${sourcePortName}" "${this.config.midiPortName}"`,
-        { stdio: 'ignore' },
-      )
-      console.log(
-        `[fluidsynth] Connected "${sourcePortName}" → "${this.config.midiPortName}"`,
-      )
-      return true
-    } catch (err) {
-      console.error(
-        `[fluidsynth] Failed to connect MIDI ports. ` +
-        `Run 'aconnect -l' to debug.\n`,
-        err,
-      )
-      return false
-    }
+  get isReady(): boolean {
+    return this.ready
   }
 
   get isRunning(): boolean {

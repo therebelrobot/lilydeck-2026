@@ -1,6 +1,6 @@
-# 🌸 LilyDeck Engine
+# 🌸 Lilydeck Engine
 
-A chord synth engine inspired by [Telepathic Instruments Orchid](https://telepathicinstruments.com/products/orchid-orc-1), built for the **Akai MPK Mini MKII** and a **Raspberry Pi 4**.
+A chord synth engine inspired by [Telepathic Instruments Orchid](https://telepathicinstruments.com/products/lilydeck-orc-1), built for the **Akai MPK Mini MKII** and a **Raspberry Pi 4**.
 
 Press a key, get a chord. Tap a pad, change the chord type. Turn a knob, shift the voicing. One finger, full harmonic control.
 
@@ -73,7 +73,7 @@ sudo apt install -y alsa-utils
 
 ```bash
 git clone <this-repo>
-cd orchid-engine
+cd lilydeck-engine
 npm install
 npx tsx src/index.ts
 ```

@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Orchid Engine — entry point.
+ * Lilydeck Engine — entry point.
  *
  * Usage:
  *   npx tsx src/index.ts              # auto-detect MPK Mini, mock if absent
@@ -10,8 +10,9 @@
  */
 
 import { createMidiIO } from './midi/io'
-import { OrchidEngine } from './engine'
+import { LilydeckEngine } from './engine'
 import { FluidSynthManager } from './synth/fluidsynth'
+import { loadPlatformConfig } from './config/platform'
 import {
   midiToLabel,
   midiToNoteName,
@@ -29,7 +30,7 @@ const listPorts = args.includes('--list')
 
 async function main() {
   console.log('╔══════════════════════════════════════╗')
-  console.log('║        🌸 ORCHID ENGINE v0.1         ║')
+  console.log('║        🌸 Lilydeck ENGINE v0.1         ║')
   console.log('║   chord synth for Akai MPK Mini II   ║')
   console.log('╚══════════════════════════════════════╝')
   console.log()
@@ -67,35 +68,61 @@ async function main() {
   }
 
   // Open a virtual MIDI output port
-  const virtualPortName = 'Orchid Engine'
+  const virtualPortName = 'Lilydeck Engine'
   midi.openVirtualOutput(virtualPortName)
   console.log(`✓ MIDI output: ${virtualPortName} (virtual)`)
+
+  // ── Platform config ────────────────────────────────────────
+  const platformConfig = loadPlatformConfig()
+  console.log(`✓ Platform:    ${platformConfig.platform}`)
 
   // ── FluidSynth ──────────────────────────────────────────
   let fluidsynth: FluidSynthManager | null = null
 
   if (!noSynth) {
     if (FluidSynthManager.isAvailable()) {
-      fluidsynth = new FluidSynthManager()
-      const started = fluidsynth.start()
+      fluidsynth = new FluidSynthManager(platformConfig)
+      const started = await fluidsynth.start()
       if (started) {
-        console.log('✓ FluidSynth:  starting...')
-        // Allow FluidSynth to boot, then connect MIDI ports
-        setTimeout(() => {
-          fluidsynth?.connectMidiPort(virtualPortName)
-          console.log('✓ MIDI routing: connected')
-        }, 2000)
+        console.log('✓ FluidSynth:  ready')
+      } else {
+        console.log('⚠ FluidSynth:  failed to start, running without onboard sound')
+        fluidsynth = null
       }
     } else {
-      console.log('⚠ FluidSynth not installed — MIDI output only')
-      console.log('  Install: sudo apt install fluidsynth fluid-soundfont-gm')
+      const installHint = platformConfig.platform === 'macos'
+        ? 'brew install fluid-synth'
+        : 'sudo apt install fluidsynth fluid-soundfont-gm'
+      console.log(`⚠ FluidSynth not installed — MIDI output only`)
+      console.log(`  Install: ${installHint}`)
     }
   } else {
     console.log('⚠ Synth disabled (--no-synth)')
   }
 
   // ── Create engine ───────────────────────────────────────
-  const engine = new OrchidEngine(midi)
+  const engine = new LilydeckEngine(midi)
+
+  // ── Wire engine output to FluidSynth ────────────────────
+  if (fluidsynth?.isReady) {
+    midi.on('send:noteon', (ch: number, note: number, vel: number) => {
+      fluidsynth!.sendNoteOn(ch, note, vel)
+    })
+    midi.on('send:noteoff', (ch: number, note: number) => {
+      fluidsynth!.sendNoteOff(ch, note)
+    })
+    midi.on('send:cc', (ch: number, cc: number, val: number) => {
+      fluidsynth!.sendCC(ch, cc, val)
+    })
+    midi.on('send:allnotesoff', (ch: number) => {
+      fluidsynth!.allNotesOff(ch)
+    })
+
+    // Test note to verify audio works
+    console.log('🔊 Playing test note...')
+    fluidsynth.sendNoteOn(0, 60, 100)
+    setTimeout(() => fluidsynth!.sendNoteOff(0, 60), 1000)
+  }
 
   // ── Console UI (temporary, before ink UI) ───────────────
   engine.on('chordPlayed', (chord) => {
@@ -136,10 +163,20 @@ async function main() {
   console.log()
 
   // ── Graceful shutdown ─────────────────────────────────────
+  let shuttingDown = false
   const shutdown = () => {
+    if (shuttingDown) {
+      // Second ctrl+c = force kill
+      console.log('\nForce exit.')
+      process.exit(1)
+    }
+    shuttingDown = true
     console.log('\nShutting down...')
     engine.shutdown()
     fluidsynth?.stop()
+
+    // Force exit after 500ms if native bindings hold the event loop open
+    setTimeout(() => process.exit(0), 500).unref()
     process.exit(0)
   }
 

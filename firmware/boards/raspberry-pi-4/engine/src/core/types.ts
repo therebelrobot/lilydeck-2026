@@ -1,5 +1,5 @@
 /**
- * Core music theory types for the Orchid chord engine.
+ * Core music theory types for the Lilydeck chord engine.
  */
 
 // ── Note names ──────────────────────────────────────────────
@@ -31,22 +31,22 @@ export interface ChordTemplate {
 }
 
 export const CHORD_TEMPLATES: Record<string, ChordTemplate> = {
-  major:  { name: 'Major',          short: '',     intervals: [0, 4, 7] },
-  minor:  { name: 'Minor',          short: 'm',    intervals: [0, 3, 7] },
-  dom7:   { name: 'Dominant 7',     short: '7',    intervals: [0, 4, 7, 10] },
-  maj7:   { name: 'Major 7',        short: 'maj7', intervals: [0, 4, 7, 11] },
-  min7:   { name: 'Minor 7',        short: 'm7',   intervals: [0, 3, 7, 10] },
-  dim:    { name: 'Diminished',     short: 'dim',  intervals: [0, 3, 6] },
-  aug:    { name: 'Augmented',      short: 'aug',  intervals: [0, 4, 8] },
-  sus2:   { name: 'Suspended 2',    short: 'sus2', intervals: [0, 2, 7] },
-  sus4:   { name: 'Suspended 4',    short: 'sus4', intervals: [0, 5, 7] },
-  min9:   { name: 'Minor 9',        short: 'm9',   intervals: [0, 3, 7, 10, 14] },
-  maj9:   { name: 'Major 9',        short: 'maj9', intervals: [0, 4, 7, 11, 14] },
-  dom9:   { name: 'Dominant 9',     short: '9',    intervals: [0, 4, 7, 10, 14] },
-  add9:   { name: 'Add 9',          short: 'add9', intervals: [0, 4, 7, 14] },
-  dim7:   { name: 'Diminished 7',   short: 'dim7', intervals: [0, 3, 6, 9] },
-  min7b5: { name: 'Half-diminished', short: 'ø7',  intervals: [0, 3, 6, 10] },
-  dom7s9: { name: '7#9 (Hendrix)',  short: '7#9',  intervals: [0, 4, 7, 10, 15] },
+  major: { name: 'Major', short: '', intervals: [0, 4, 7] },
+  minor: { name: 'Minor', short: 'm', intervals: [0, 3, 7] },
+  dom7: { name: 'Dominant 7', short: '7', intervals: [0, 4, 7, 10] },
+  maj7: { name: 'Major 7', short: 'maj7', intervals: [0, 4, 7, 11] },
+  min7: { name: 'Minor 7', short: 'm7', intervals: [0, 3, 7, 10] },
+  dim: { name: 'Diminished', short: 'dim', intervals: [0, 3, 6] },
+  aug: { name: 'Augmented', short: 'aug', intervals: [0, 4, 8] },
+  sus2: { name: 'Suspended 2', short: 'sus2', intervals: [0, 2, 7] },
+  sus4: { name: 'Suspended 4', short: 'sus4', intervals: [0, 5, 7] },
+  min9: { name: 'Minor 9', short: 'm9', intervals: [0, 3, 7, 10, 14] },
+  maj9: { name: 'Major 9', short: 'maj9', intervals: [0, 4, 7, 11, 14] },
+  dom9: { name: 'Dominant 9', short: '9', intervals: [0, 4, 7, 10, 14] },
+  add9: { name: 'Add 9', short: 'add9', intervals: [0, 4, 7, 14] },
+  dim7: { name: 'Diminished 7', short: 'dim7', intervals: [0, 3, 6, 9] },
+  min7b5: { name: 'Half-diminished', short: 'ø7', intervals: [0, 3, 6, 10] },
+  dom7s9: { name: '7#9 (Hendrix)', short: '7#9', intervals: [0, 4, 7, 10, 15] },
 }
 
 // ── Scale definitions ───────────────────────────────────────

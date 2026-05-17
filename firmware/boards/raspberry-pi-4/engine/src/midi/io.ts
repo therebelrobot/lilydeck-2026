@@ -119,19 +119,23 @@ async function createRealMidi(): Promise<MidiIO> {
 
   emitter.sendNoteOn = (ch, note, vel) => {
     output.sendMessage([0x90 | ch, note, vel])
+    emitter.emit('send:noteon', ch, note, vel)
   }
 
   emitter.sendNoteOff = (ch, note) => {
     output.sendMessage([0x80 | ch, note, 0])
+    emitter.emit('send:noteoff', ch, note)
   }
 
   emitter.sendCC = (ch, cc, val) => {
     output.sendMessage([0xb0 | ch, cc, val])
+    emitter.emit('send:cc', ch, cc, val)
   }
 
   emitter.allNotesOff = (ch) => {
     // CC 123 = All Notes Off
     output.sendMessage([0xb0 | ch, 123, 0])
+    emitter.emit('send:allnotesoff', ch)
   }
 
   emitter.close = () => {
@@ -156,16 +160,23 @@ function createMockMidi(): MidiIO {
   emitter.openOutput = () => true
   emitter.openVirtualOutput = () => true
   emitter.sendNoteOn = (ch, note, vel) => {
-    console.log(`[mock-midi] NoteOn  ch=${ch + 1} note=${note} vel=${vel}`)
+    emitter.emit('send:noteon', ch, note, vel)
   }
   emitter.sendNoteOff = (ch, note) => {
-    console.log(`[mock-midi] NoteOff ch=${ch + 1} note=${note}`)
+    emitter.emit('send:noteoff', ch, note)
   }
   emitter.sendCC = (ch, cc, val) => {
-    console.log(`[mock-midi] CC ch=${ch + 1} cc=${cc} val=${val}`)
+    emitter.emit('send:cc', ch, cc, val)
   }
-  emitter.allNotesOff = () => {}
-  emitter.close = () => {}
+  emitter.allNotesOff = (ch) => {
+    emitter.emit('send:allnotesoff', ch)
+  }
+  emitter.close = () => {
+    if (process.stdin.isTTY) {
+      process.stdin.setRawMode(false)
+      process.stdin.pause()
+    }
+  }
 
   /**
    * Simulate note input from terminal keypresses for dev/testing.
@@ -181,7 +192,14 @@ function createMockMidi(): MidiIO {
     process.stdin.resume()
     process.stdin.on('data', (data) => {
       const key = data.toString()
-      if (key === '\u0003') process.exit() // ctrl-c
+      if (key === '\u0003') {
+        // Restore terminal before exiting so the shell isn't broken
+        process.stdin.setRawMode(false)
+        // Emit SIGINT so the shutdown handler in index.ts runs
+        // (cleaning up FluidSynth, MIDI ports, etc.)
+        process.emit('SIGINT')
+        return
+      }
       const note = keyMap[key.toLowerCase()]
       if (note !== undefined) {
         const msg: MidiMessage = {

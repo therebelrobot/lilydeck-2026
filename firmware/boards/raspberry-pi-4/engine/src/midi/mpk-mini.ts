@@ -20,7 +20,7 @@
  *   - Upper 12 keys (C#2-C3 on MPK = MIDI 61-72): reserved / chromatic play
  *
  * Everything here is configurable — these are just sensible defaults
- * for the Orchid-style workflow.
+ * for the Lilydeck-style workflow.
  */
 
 import type { MidiMessage } from './io'

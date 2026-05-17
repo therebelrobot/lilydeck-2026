@@ -5,7 +5,7 @@
  * produces timed MIDI events via callbacks.
  */
 
-import type { ArpConfig, StrumConfig } from './types.js'
+import type { ArpConfig, StrumConfig } from './types'
 
 export interface NoteEvent {
   note: number

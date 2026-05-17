@@ -1,5 +1,5 @@
 {
-  "name": "orchid-engine",
+  "name": "lilydeck-engine",
   "version": "0.1.0",
   "description": "Chord engine inspired by the Telepathic Instruments Orchid — turns an Akai MPK Mini into a chord synth",
   "type": "module",
@@ -7,10 +7,12 @@
   "scripts": {
     "build": "tsc",
     "start": "node --loader ts-node/esm src/index.ts",
-    "dev": "tsx watch src/index.ts"
+    "dev": "npx tsx src/index.ts",
+    "dev:mock": "npx tsx src/index.ts --mock"
   },
   "dependencies": {
     "@julusian/midi": "^3.0.0",
+    "dotenv": "^16.4.0",
     "ink": "^5.1.0",
     "ink-select-input": "^6.0.0",
     "react": "^18.3.1",

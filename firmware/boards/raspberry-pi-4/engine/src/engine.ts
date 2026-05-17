@@ -1,5 +1,5 @@
 /**
- * Orchid Engine: the main coordinator.
+ * Lilydeck Engine: the main coordinator.
  *
  * Wires MIDI input → control mapper → chord builder → performance modes → MIDI output.
  */
@@ -33,7 +33,7 @@ export interface EngineEvents {
   error: [message: string]
 }
 
-export class OrchidEngine extends EventEmitter {
+export class LilydeckEngine extends EventEmitter {
   private state: EngineState
   private midi: MidiIO
   private mapper: MpkMiniMapper
