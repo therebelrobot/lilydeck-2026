@@ -6,12 +6,14 @@
  */
 
 import {
-  CHORD_TEMPLATES,
+  BASE_INTERVALS,
+  MODIFIER_INTERVALS,
   SCALES,
-  type ChordTemplate,
+  type BaseQuality,
+  type ChordModifiers,
   type EngineState,
   midiToNoteName,
-} from './types'
+} from './types.js'
 
 export interface ChordResult {
   /** Display name like "Cmaj7" */
@@ -20,22 +22,143 @@ export interface ChordResult {
   notes: number[]
   /** Bass note (root, potentially octave-shifted down) */
   bassNote: number
-  /** The chord template used */
-  template: ChordTemplate
+  /** Resolved intervals from root in semitones */
+  intervals: number[]
+  /** Display suffix (e.g. "m7", "maj7") */
+  displaySuffix: string
+}
+
+// ── Resolved chord from composable base + modifiers ─────────
+export interface ResolvedChord {
+  /** Intervals from root in semitones, sorted ascending */
+  intervals: number[]
+  /** Display name suffix (e.g. 'm7', 'maj7', 'ø7', '6/9') */
+  displaySuffix: string
+}
+
+// ── Display suffix lookup for base qualities with no modifiers ──
+const BASE_SUFFIX: Record<BaseQuality, string> = {
+  major: '',
+  minor: 'm',
+  sus: 'sus4',
+  dim: 'dim',
+  aug: 'aug',
+}
+
+/**
+ * Resolve the current base quality + modifiers into a concrete
+ * set of intervals and a display name.
+ */
+export function resolveChord(
+  base: BaseQuality | null,
+  modifiers: ChordModifiers,
+): ResolvedChord {
+  const quality: BaseQuality = base ?? 'major'
+
+  // Step 1: Start with base intervals
+  const intervals = [...BASE_INTERVALS[quality]]
+
+  // Step 2: Apply modifiers
+  if (modifiers.sixth) {
+    intervals.push(MODIFIER_INTERVALS.sixth) // 9
+  }
+
+  // m7 and M7 are mutually exclusive (enforced at toggle time,
+  // but double-check here — M7 wins if both somehow set)
+  if (modifiers.majorSeventh) {
+    intervals.push(MODIFIER_INTERVALS.majorSeventh) // 11
+  } else if (modifiers.minorSeventh) {
+    intervals.push(MODIFIER_INTERVALS.minorSeventh) // 10
+  }
+
+  if (modifiers.ninth) {
+    intervals.push(MODIFIER_INTERVALS.ninth) // 14
+
+    // 9th implies a 7th if no 7th or 6th is explicitly active
+    if (!modifiers.minorSeventh && !modifiers.majorSeventh && !modifiers.sixth) {
+      intervals.push(MODIFIER_INTERVALS.minorSeventh) // implied m7
+    }
+  }
+
+  // Step 3: Sort and deduplicate
+  const uniqueIntervals = [...new Set(intervals)].sort((a, b) => a - b)
+
+  // Step 4: Generate display suffix
+  const displaySuffix = buildDisplaySuffix(quality, modifiers)
+
+  return {
+    intervals: uniqueIntervals,
+    displaySuffix,
+  }
+}
+
+/**
+ * Build the display suffix for a chord based on its base quality
+ * and active modifiers.
+ *
+ * Examples: '', 'm', '7', 'maj7', 'm7', 'ø7', 'dim7', '6/9', 'm9'
+ */
+function buildDisplaySuffix(
+  quality: BaseQuality,
+  modifiers: ChordModifiers,
+): string {
+  const has6 = modifiers.sixth
+  const hasM7 = modifiers.majorSeventh
+  const hasm7 = modifiers.minorSeventh
+  const has9 = modifiers.ninth
+
+  // ── No modifiers ──
+  if (!has6 && !hasM7 && !hasm7 && !has9) {
+    return BASE_SUFFIX[quality]
+  }
+
+  // ── Special named chords ──
+  // These are conventional names that override the generic pattern
+  if (quality === 'dim' && hasm7 && !has9 && !has6) return 'ø7'
+  if (quality === 'dim' && !hasm7 && !hasM7 && !has9 && has6) return 'dim7' // enharmonic dim6 = dim7
+  if (quality === 'major' && has6 && has9 && !hasm7 && !hasM7) return '6/9'
+  if (quality === 'minor' && has6 && has9 && !hasm7 && !hasM7) return 'm6/9'
+
+  // ── Generic pattern: baseShort + extension ──
+  let suffix = BASE_SUFFIX[quality]
+
+  if (has6) suffix += '6'
+  if (hasM7) {
+    suffix += 'maj7'
+  } else if (hasm7) {
+    // For major base, m7 = "7" (dominant convention)
+    suffix += quality === 'major' ? '7' : '7'
+  }
+  if (has9) {
+    // If 9 with a 7th, use "9" shorthand
+    if (hasm7 || hasM7) {
+      // Replace trailing "7" with "9" for common voicings
+      suffix = suffix.replace(/7$/, '9')
+      if (hasM7) suffix = suffix.replace(/maj9$/, 'maj9') // no-op but explicit
+    } else if (has6) {
+      // 6/9 handled above as special case; if we get here, append
+      suffix += '/9'
+    } else {
+      // 9 alone implies m7, show as "9"
+      suffix += '9'
+    }
+  }
+
+  return suffix
 }
 
 /**
  * Snap a MIDI note to the nearest scale degree and return
- * the appropriate diatonic chord quality.
+ * the appropriate diatonic base quality.
  */
 export function snapToKey(
   midiNote: number,
   keyRoot: number,
   scaleKey: string,
-): { snappedNote: number; chordType: string } {
+): { snappedNote: number; baseQuality: BaseQuality } {
   const scale = SCALES[scaleKey]
   if (!scale) {
-    return { snappedNote: midiNote, chordType: 'major' }
+    return { snappedNote: midiNote, baseQuality: 'major' }
   }
 
   const noteInOctave = midiNote % 12
@@ -62,9 +185,45 @@ export function snapToKey(
   const originalOctave = Math.floor(midiNote / 12)
   const snappedNote = originalOctave * 12 + snappedPitch
 
+  // Map the scale's chord quality string to a BaseQuality
+  const baseQuality = mapScaleQualityToBase(scale.chordQualities[bestDegree])
+
   return {
     snappedNote,
-    chordType: scale.chordQualities[bestDegree],
+    baseQuality,
+  }
+}
+
+/**
+ * Map a scale chord quality string (e.g. 'dom7', 'min7', 'dim7')
+ * to a BaseQuality. Key Mode only sets the base quality —
+ * user-selected modifiers are preserved.
+ */
+function mapScaleQualityToBase(quality: string): BaseQuality {
+  switch (quality) {
+    case 'major':
+    case 'dom7':
+    case 'maj7':
+    case 'dom9':
+    case 'maj9':
+    case 'add9':
+    case 'dom7s9':
+      return 'major'
+    case 'minor':
+    case 'min7':
+    case 'min9':
+      return 'minor'
+    case 'dim':
+    case 'dim7':
+    case 'min7b5':
+      return 'dim'
+    case 'aug':
+      return 'aug'
+    case 'sus2':
+    case 'sus4':
+      return 'sus'
+    default:
+      return 'major'
   }
 }
 
@@ -103,33 +262,38 @@ export function applyInversion(notes: number[], offset: number): number[] {
 
 /**
  * Build a chord from the current engine state and a root MIDI note.
+ *
+ * Uses the composable base + modifiers system via resolveChord().
  */
 export function buildChord(
   rootMidi: number,
   state: EngineState,
 ): ChordResult {
   let effectiveRoot = rootMidi
-  let effectiveChordType = state.chordType
+  let effectiveBase: BaseQuality = state.baseQuality ?? 'major'
+  const effectiveModifiers: ChordModifiers = { ...state.modifiers }
 
-  // Key mode: snap to scale and pick diatonic chord quality
+  // Key mode: snap to scale and set diatonic quality
   if (state.keyMode.enabled) {
     const snapped = snapToKey(rootMidi, state.keyMode.root, state.keyMode.scale)
     effectiveRoot = snapped.snappedNote
-    effectiveChordType = snapped.chordType
+    // Key Mode sets the base quality; user modifiers are preserved
+    effectiveBase = snapped.baseQuality
   }
 
-  const template = CHORD_TEMPLATES[effectiveChordType] ?? CHORD_TEMPLATES.major
+  // Resolve intervals from base + modifiers
+  const resolved = resolveChord(effectiveBase, effectiveModifiers)
 
   // Build raw chord notes from intervals
-  let chordNotes = template.intervals.map((interval) => effectiveRoot + interval)
+  let chordNotes = resolved.intervals.map((interval) => effectiveRoot + interval)
 
   // Apply voicing inversion
   chordNotes = applyInversion(chordNotes, state.voicingOffset)
 
-  // Clamp to valid MIDI range
+  // Clamp to valid MIDI range and deduplicate
   chordNotes = chordNotes
     .map((n) => Math.max(0, Math.min(127, n)))
-    .filter((n, i, arr) => arr.indexOf(n) === i) // dedupe
+    .filter((n, i, arr) => arr.indexOf(n) === i)
 
   // Bass note: root dropped to a low octave
   const rootPitch = effectiveRoot % 12
@@ -140,21 +304,15 @@ export function buildChord(
   bassNote = Math.max(24, Math.min(48, bassNote)) // keep bass in C1-C3
 
   // Display name
-  const name = `${midiToNoteName(effectiveRoot)}${template.short}`
+  const name = `${midiToNoteName(effectiveRoot)}${resolved.displaySuffix}`
 
   return {
     name,
     notes: chordNotes,
     bassNote,
-    template,
+    intervals: resolved.intervals,
+    displaySuffix: resolved.displaySuffix,
   }
-}
-
-/**
- * Get all chord type keys, useful for UI cycling.
- */
-export function getChordTypeKeys(): string[] {
-  return Object.keys(CHORD_TEMPLATES)
 }
 
 /**

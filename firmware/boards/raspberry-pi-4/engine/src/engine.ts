@@ -8,17 +8,23 @@ import { EventEmitter } from 'node:events'
 import {
   type EngineState,
   type PerformanceMode,
+  type BaseQuality,
   MIDI_CHANNELS,
   SCALES,
   createDefaultState,
+  createDefaultModifiers,
   midiToLabel,
   midiToNoteName,
   NOTE_NAMES,
-} from './core/types'
-import { buildChord, getChordTypeKeys, getScaleKeys, type ChordResult } from './core/chords'
-import { Arpeggiator, Strummer, HarpCascade } from './core/performance'
-import type { MidiIO } from './midi/io'
-import { MpkMiniMapper, type ControlEvent } from './midi/mpk-mini'
+} from './core/types.js'
+import { buildChord, getScaleKeys, resolveChord, type ChordResult } from './core/chords.js'
+import { Arpeggiator, Strummer, HarpCascade } from './core/performance.js'
+import type { MidiIO } from './midi/io.js'
+import { DeviceController } from './midi/device-controller.js'
+import type { DeviceProfile } from './config/midi-devices.js'
+import type { ModifierKey } from './config/midi-devices.js'
+import { getDefaultProfile } from './config/midi-devices.js'
+import type { ControlEvent } from './midi/device-controller.js'
 
 // ── Engine events ───────────────────────────────────────────
 
@@ -36,18 +42,18 @@ export interface EngineEvents {
 export class LilydeckEngine extends EventEmitter {
   private state: EngineState
   private midi: MidiIO
-  private mapper: MpkMiniMapper
+  private mapper: DeviceController
   private arp: Arpeggiator
   private strummer: Strummer
   private harp: HarpCascade
   private lastChord: ChordResult | null = null
   private sustainHeld = false
 
-  constructor(midi: MidiIO) {
+  constructor(midi: MidiIO, profile?: DeviceProfile) {
     super()
     this.state = createDefaultState()
     this.midi = midi
-    this.mapper = new MpkMiniMapper()
+    this.mapper = new DeviceController(profile ?? getDefaultProfile())
 
     // Performance mode instances — all output on the performance channel
     const perfChannel = MIDI_CHANNELS.performance
@@ -85,7 +91,7 @@ export class LilydeckEngine extends EventEmitter {
 
   // ── MIDI message handler ──────────────────────────────────
 
-  private handleMidi(raw: import('./midi/io').MidiMessage): void {
+  private handleMidi(raw: import('./midi/io.js').MidiMessage): void {
     const event = this.mapper.map(raw)
     this.handleControl(event)
   }
@@ -98,13 +104,11 @@ export class LilydeckEngine extends EventEmitter {
       case 'rootNoteOff':
         this.onRootNoteOff(event.note)
         break
-      case 'chordTypeSelect':
-        this.state.chordType = event.chordType
-        this.emitState()
-        // Re-trigger if a note is held
-        if (this.state.currentRoot !== null) {
-          this.onRootNote(this.state.currentRoot, 100)
-        }
+      case 'baseQualitySelect':
+        this.onBaseQualitySelect(event.quality)
+        break
+      case 'modifierToggle':
+        this.onModifierToggle(event.modifier)
         break
       case 'encoder':
         this.handleEncoder(event.action)
@@ -118,6 +122,73 @@ export class LilydeckEngine extends EventEmitter {
       case 'unknown':
         break
     }
+  }
+
+  // ── Base quality pad handling ─────────────────────────────
+
+  /**
+   * Handle a base quality pad press with latching toggle and mutual exclusion.
+   *
+   * - If the same quality is pressed again, toggle it OFF (back to Major default)
+   * - If a different quality is pressed, switch to it
+   */
+  private onBaseQualitySelect(quality: BaseQuality): void {
+    if (this.state.baseQuality === quality) {
+      // Same pad pressed again → deactivate (back to default Major)
+      this.state.baseQuality = null
+    } else {
+      // Different pad → switch to new quality
+      this.state.baseQuality = quality
+    }
+
+    // Update chordType display string from resolved chord
+    this.syncChordTypeDisplay()
+    this.emitState()
+
+    // Re-trigger chord if a note is currently held
+    if (this.state.currentRoot !== null) {
+      this.onRootNote(this.state.currentRoot, 100)
+    }
+  }
+
+  // ── Modifier pad handling ─────────────────────────────────
+
+  /**
+   * Handle a modifier pad press with independent toggling.
+   *
+   * - Toggle the corresponding modifier flag
+   * - m7/M7 mutual exclusion: activating one deactivates the other
+   */
+  private onModifierToggle(modifier: ModifierKey): void {
+    const mods = this.state.modifiers
+
+    // Toggle the modifier
+    mods[modifier] = !mods[modifier]
+
+    // m7/M7 mutual exclusion: last-pressed wins
+    if (modifier === 'minorSeventh' && mods.minorSeventh) {
+      mods.majorSeventh = false
+    } else if (modifier === 'majorSeventh' && mods.majorSeventh) {
+      mods.minorSeventh = false
+    }
+
+    // Update chordType display string from resolved chord
+    this.syncChordTypeDisplay()
+    this.emitState()
+
+    // Re-trigger chord if a note is currently held
+    if (this.state.currentRoot !== null) {
+      this.onRootNote(this.state.currentRoot, 100)
+    }
+  }
+
+  /**
+   * Update state.chordType display string to reflect the current
+   * base + modifiers (for console output and UI status bar).
+   */
+  private syncChordTypeDisplay(): void {
+    const resolved = resolveChord(this.state.baseQuality, this.state.modifiers)
+    this.state.chordType = resolved.displaySuffix || 'Major'
   }
 
   // ── Note handling ─────────────────────────────────────────
@@ -284,11 +355,27 @@ export class LilydeckEngine extends EventEmitter {
     this.emitState()
   }
 
-  cycleChordType(direction: 1 | -1 = 1): void {
-    const keys = getChordTypeKeys()
-    const current = keys.indexOf(this.state.chordType)
-    const next = (current + direction + keys.length) % keys.length
-    this.state.chordType = keys[next]
+  /**
+   * Cycle through base qualities.
+   */
+  cycleBaseQuality(direction: 1 | -1 = 1): void {
+    const qualities: BaseQuality[] = ['major', 'minor', 'sus', 'dim', 'aug']
+    const current = this.state.baseQuality ?? 'major'
+    const currentIdx = qualities.indexOf(current)
+    const nextIdx = (currentIdx + direction + qualities.length) % qualities.length
+    const next = qualities[nextIdx]
+    // If cycling back to major, set to null (default)
+    this.state.baseQuality = next === 'major' ? null : next
+    this.syncChordTypeDisplay()
+    this.emitState()
+  }
+
+  /**
+   * Reset all modifiers to defaults (all off).
+   */
+  resetModifiers(): void {
+    this.state.modifiers = createDefaultModifiers()
+    this.syncChordTypeDisplay()
     this.emitState()
   }
 
@@ -298,6 +385,13 @@ export class LilydeckEngine extends EventEmitter {
 
   getLastChord(): ChordResult | null {
     return this.lastChord
+  }
+
+  /**
+   * Update the device profile at runtime (e.g., after re-calibration).
+   */
+  updateDeviceProfile(profile: DeviceProfile): void {
+    this.mapper.updateProfile(profile)
   }
 
   shutdown(): void {

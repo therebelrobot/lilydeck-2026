@@ -2,6 +2,60 @@
  * Core music theory types for the Lilydeck chord engine.
  */
 
+// ── Base chord quality ──────────────────────────────────────
+/**
+ * The four pad-selectable base chord qualities, plus 'aug' which
+ * is only set programmatically by Key Mode diatonic resolution.
+ */
+export type BaseQuality = 'major' | 'minor' | 'sus' | 'dim' | 'aug'
+
+// ── Chord modifiers ─────────────────────────────────────────
+/**
+ * Extension modifiers that layer on top of a base quality.
+ * Each field is independently togglable via modifier pads.
+ */
+export interface ChordModifiers {
+  sixth: boolean       // adds major 6th (interval 9)
+  minorSeventh: boolean // adds minor 7th (interval 10)
+  majorSeventh: boolean // adds major 7th (interval 11)
+  ninth: boolean        // adds major 9th (interval 14)
+}
+
+export function createDefaultModifiers(): ChordModifiers {
+  return {
+    sixth: false,
+    minorSeventh: false,
+    majorSeventh: false,
+    ninth: false,
+  }
+}
+
+// ── Base quality interval map ───────────────────────────────
+export const BASE_INTERVALS: Record<BaseQuality, number[]> = {
+  major: [0, 4, 7],
+  minor: [0, 3, 7],
+  sus: [0, 5, 7],   // sus4 by default
+  dim: [0, 3, 6],
+  aug: [0, 4, 8],
+}
+
+// ── Modifier interval values ────────────────────────────────
+export const MODIFIER_INTERVALS = {
+  sixth: 9,
+  minorSeventh: 10,
+  majorSeventh: 11,
+  ninth: 14,
+} as const
+
+// ── Pad action types ────────────────────────────────────────
+/** Pad group in device profile */
+export type PadGroup = 'base' | 'modifier'
+
+/** Pad action types */
+export type BasePadAction = BaseQuality
+export type ModifierPadAction = 'sixth' | 'minorSeventh' | 'majorSeventh' | 'ninth'
+export type PadAction = BasePadAction | ModifierPadAction
+
 // ── Note names ──────────────────────────────────────────────
 export const NOTE_NAMES = [
   'C', 'C#', 'D', 'D#', 'E', 'F',
@@ -30,6 +84,10 @@ export interface ChordTemplate {
   intervals: number[]
 }
 
+/**
+ * Named chord templates used by scale chord qualities and
+ * for reference/display purposes.
+ */
 export const CHORD_TEMPLATES: Record<string, ChordTemplate> = {
   major: { name: 'Major', short: '', intervals: [0, 4, 7] },
   minor: { name: 'Minor', short: 'm', intervals: [0, 3, 7] },
@@ -53,7 +111,7 @@ export const CHORD_TEMPLATES: Record<string, ChordTemplate> = {
 export interface ScaleDefinition {
   name: string
   intervals: number[] // semitones from root
-  // chord quality for each scale degree (index into CHORD_TEMPLATES)
+  // chord quality for each scale degree (keys into CHORD_TEMPLATES)
   chordQualities: string[]
 }
 
@@ -125,8 +183,12 @@ export const MIDI_CHANNELS = {
 export interface EngineState {
   /** Currently held root note (MIDI number), null if no key held */
   currentRoot: number | null
-  /** Current chord type key */
+  /** Display string for current chord type (e.g. "Major", "m7", "sus4") */
   chordType: string
+  /** Active base chord quality. null means default (major). */
+  baseQuality: BaseQuality | null
+  /** Active chord extension modifiers */
+  modifiers: ChordModifiers
   /** Key mode: lock to diatonic chords in a key */
   keyMode: {
     enabled: boolean
@@ -152,7 +214,9 @@ export interface EngineState {
 export function createDefaultState(): EngineState {
   return {
     currentRoot: null,
-    chordType: 'major',
+    chordType: 'Major',
+    baseQuality: null,           // null = default Major
+    modifiers: createDefaultModifiers(),
     keyMode: {
       enabled: false,
       root: 0, // C

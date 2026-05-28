@@ -1,0 +1,132 @@
+{
+  "profileVersion": 2,
+  "name": "mpk-mini",
+  "portMatch": [
+    "mpk-mini",
+    "mpkmini2"
+  ],
+  "keyZone": {
+    "lowNote": 48,
+    "highNote": 72
+  },
+  "pads": [
+    {
+      "note": 48,
+      "role": {
+        "type": "baseQuality",
+        "quality": "major"
+      },
+      "label": "Major",
+      "bank": "A"
+    },
+    {
+      "note": 50,
+      "role": {
+        "type": "baseQuality",
+        "quality": "minor"
+      },
+      "label": "Minor",
+      "bank": "A"
+    },
+    {
+      "note": 52,
+      "role": {
+        "type": "baseQuality",
+        "quality": "sus"
+      },
+      "label": "Suspended 4",
+      "bank": "A"
+    },
+    {
+      "note": 53,
+      "role": {
+        "type": "baseQuality",
+        "quality": "dim"
+      },
+      "label": "Diminished",
+      "bank": "A"
+    },
+    {
+      "note": 55,
+      "role": {
+        "type": "modifier",
+        "modifier": "sixth"
+      },
+      "label": "6th",
+      "bank": "A"
+    },
+    {
+      "note": 57,
+      "role": {
+        "type": "modifier",
+        "modifier": "minorSeventh"
+      },
+      "label": "Minor 7th (m7)",
+      "bank": "A"
+    },
+    {
+      "note": 59,
+      "role": {
+        "type": "modifier",
+        "modifier": "majorSeventh"
+      },
+      "label": "Major 7th (M7)",
+      "bank": "A"
+    },
+    {
+      "note": 60,
+      "role": {
+        "type": "modifier",
+        "modifier": "ninth"
+      },
+      "label": "9th",
+      "bank": "A"
+    }
+  ],
+  "encoders": [
+    {
+      "cc": 1,
+      "action": "voicing",
+      "label": "Voicing (inversion)"
+    },
+    {
+      "cc": 2,
+      "action": "arpRate",
+      "label": "Arp Rate (BPM)"
+    },
+    {
+      "cc": 3,
+      "action": "scaleSelect",
+      "label": "Scale Select"
+    },
+    {
+      "cc": 4,
+      "action": "performanceMode",
+      "label": "Performance Mode"
+    },
+    {
+      "cc": 5,
+      "action": "strumSpeed",
+      "label": "Strum Speed"
+    },
+    {
+      "cc": 6,
+      "action": "arpOctaves",
+      "label": "Arp Octaves"
+    },
+    {
+      "cc": 7,
+      "action": "arpOctaves",
+      "label": "Arp Octaves"
+    },
+    {
+      "cc": 8,
+      "action": "volume",
+      "label": "Volume"
+    }
+  ],
+  "sustainCC": 64,
+  "midiChannel": null,
+  "keyChannel": 0,
+  "padChannel": 1
+}

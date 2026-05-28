@@ -8,7 +8,11 @@
     "build": "tsc",
     "start": "node --loader ts-node/esm src/index.ts",
     "dev": "npx tsx src/index.ts",
-    "dev:mock": "npx tsx src/index.ts --mock"
+    "dev:mock": "npx tsx src/index.ts --mock",
+    "dev:calibrate": "npx tsx src/index.ts --calibrate",
+    "dev:calibrate-as": "npx tsx src/index.ts --calibrate-as",
+    "dev:list-devices": "npx tsx src/index.ts --list-devices",
+    "dev:no-synth": "npx tsx src/index.ts --no-synth"
   },
   "dependencies": {
     "@julusian/midi": "^3.0.0",

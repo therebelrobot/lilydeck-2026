@@ -3,23 +3,32 @@
  * Lilydeck Engine — entry point.
  *
  * Usage:
- *   npx tsx src/index.ts              # auto-detect MPK Mini, mock if absent
- *   npx tsx src/index.ts --mock       # force mock MIDI (keyboard simulation)
- *   npx tsx src/index.ts --no-synth   # skip FluidSynth, MIDI output only
- *   npx tsx src/index.ts --list       # list available MIDI ports and exit
+ *   npx tsx src/index.ts                                    # auto-detect device, mock if absent
+ *   npx tsx src/index.ts --mock                             # force mock MIDI (keyboard simulation)
+ *   npx tsx src/index.ts --no-synth                         # skip FluidSynth, MIDI output only
+ *   npx tsx src/index.ts --list                             # list available MIDI ports and exit
+ *   npx tsx src/index.ts --calibrate                        # run the interactive calibration wizard
+ *   npx tsx src/index.ts --calibrate-as "My Controller"     # calibrate and save with a specific name
+ *   npx tsx src/index.ts --profile "My Launchkey 49"        # use a specific saved device profile
  */
 
-import { createMidiIO } from './midi/io'
-import { LilydeckEngine } from './engine'
-import { FluidSynthManager } from './synth/fluidsynth'
-import { loadPlatformConfig } from './config/platform'
+import { createMidiIO } from './midi/io.js'
+import { LilydeckEngine } from './engine.js'
+import { FluidSynthManager } from './synth/fluidsynth.js'
+import { loadPlatformConfig } from './config/platform.js'
 import {
   midiToLabel,
   midiToNoteName,
   NOTE_NAMES,
   CHORD_TEMPLATES,
   SCALES,
-} from './core/types'
+} from './core/types.js'
+import {
+  detectDeviceProfile,
+  loadDeviceProfile,
+  listDeviceProfiles,
+} from './config/midi-devices.js'
+import { runCalibration } from './midi/calibrate.js'
 
 // ── Parse args ──────────────────────────────────────────────
 
@@ -27,11 +36,24 @@ const args = process.argv.slice(2)
 const forceMock = args.includes('--mock')
 const noSynth = args.includes('--no-synth')
 const listPorts = args.includes('--list')
+const calibrateFlag = args.includes('--calibrate')
+
+// Extract --calibrate-as NAME
+const calibrateAsIndex = args.indexOf('--calibrate-as')
+const calibrateAsName = calibrateAsIndex >= 0 && args[calibrateAsIndex + 1]
+  ? args[calibrateAsIndex + 1]
+  : null
+
+// Extract --profile NAME
+const profileIndex = args.indexOf('--profile')
+const profileName = profileIndex >= 0 && args[profileIndex + 1]
+  ? args[profileIndex + 1]
+  : null
 
 async function main() {
   console.log('╔══════════════════════════════════════╗')
   console.log('║        🌸 Lilydeck ENGINE v0.1         ║')
-  console.log('║   chord synth for Akai MPK Mini II   ║')
+  console.log('║   chord synth for MIDI controllers   ║')
   console.log('╚══════════════════════════════════════╝')
   console.log()
 
@@ -50,21 +72,63 @@ async function main() {
     process.exit(0)
   }
 
-  // Try to find and open the MPK Mini
-  const inputs = midi.listInputs()
-  const mpkIndex = inputs.findIndex((n) =>
-    n.toLowerCase().includes('mpk') || n.toLowerCase().includes('akai'),
-  )
+  // ── Calibration mode ──────────────────────────────────────
+  if (calibrateFlag || calibrateAsName) {
+    if (forceMock) {
+      console.error('[calibrate] Calibration requires real MIDI hardware. Cannot use --mock with --calibrate.')
+      process.exit(1)
+    }
+    return await runCalibrationMode(midi)
+  }
 
-  if (mpkIndex >= 0) {
-    midi.openInput(mpkIndex)
-    console.log(`✓ MIDI input:  ${inputs[mpkIndex]}`)
-  } else if (!forceMock) {
-    console.log('⚠ MPK Mini not found. Available inputs:')
+  // ── Open MIDI input ─────────────────────────────────────
+  const inputs = midi.listInputs()
+  let inputPortName: string | null = null
+  let inputOpened = false
+
+  if (inputs.length > 0 && !forceMock) {
+    // Try to find a matching device by profile first, then fall back to port name
+    inputOpened = midi.openInput(0)
+    if (inputOpened) {
+      inputPortName = inputs[0]
+      console.log(`✓ MIDI input:  ${inputPortName}`)
+    }
+  }
+
+  if (!inputOpened && !forceMock) {
+    console.log('⚠ No MIDI input available. Available inputs:')
     inputs.forEach((n, i) => console.log(`    [${i}] ${n}`))
     console.log('  Falling back to mock MIDI (keyboard simulation)')
     console.log('  Keys a-k = C4-C5, like a piano row')
     console.log()
+  }
+
+  // ── Detect or load device profile ─────────────────────────
+  const detectedProfile = profileName
+    ? loadDeviceProfile(profileName)
+    : inputPortName
+      ? detectDeviceProfile(inputPortName)
+      : null
+
+  if (profileName && !detectedProfile) {
+    console.log(`⚠ Profile "${profileName}" not found. Available profiles:`)
+    const profiles = listDeviceProfiles()
+    for (const p of profiles) {
+      console.log(`    - ${p.name}`)
+    }
+    console.log('  Falling back to default MPK Mini MKII profile.')
+  }
+
+  if (detectedProfile) {
+    console.log(`✓ Device:  ${detectedProfile.name}`)
+    if (detectedProfile.pads.length > 0) {
+      console.log(`  Pads:    ${detectedProfile.pads.length} mapped`)
+    }
+    if (detectedProfile.encoders.length > 0) {
+      console.log(`  Encoders: ${detectedProfile.encoders.length} mapped`)
+    }
+  } else {
+    console.log('✓ Device:  Default (MPK Mini MKII)')
   }
 
   // Open a virtual MIDI output port
@@ -101,7 +165,7 @@ async function main() {
   }
 
   // ── Create engine ───────────────────────────────────────
-  const engine = new LilydeckEngine(midi)
+  const engine = new LilydeckEngine(midi, detectedProfile ?? undefined)
 
   // ── Wire engine output to FluidSynth ────────────────────
   if (fluidsynth?.isReady) {
@@ -153,14 +217,20 @@ async function main() {
   })
 
   console.log()
-  console.log('Ready! Play your MPK Mini or use keyboard:')
+  if (detectedProfile) {
+    console.log(`Ready! Profile: ${detectedProfile.name}`)
+  } else {
+    console.log('Ready! Play your MPK Mini or use keyboard:')
+  }
   console.log('  a s d f g h j k = C D E F G A B C')
   console.log('  w e   t y u     = C# D#  F# G# A#')
   console.log()
-  console.log('Pad hits (Bank A) select chord type:')
-  console.log('  Pad 1=Maj  2=Min  3=7  4=Maj7')
-  console.log('  Pad 5=Min7 6=Sus2 7=Sus4 8=Dim')
-  console.log()
+  if (!detectedProfile) {
+    console.log('Pad hits (Bank A) select chord type:')
+    console.log('  Pad 1=Maj  2=Min  3=7  4=Maj7')
+    console.log('  Pad 5=Min7 6=Sus2 7=Sus4 8=Dim')
+    console.log()
+  }
 
   // ── Graceful shutdown ─────────────────────────────────────
   let shuttingDown = false
@@ -182,6 +252,45 @@ async function main() {
 
   process.on('SIGINT', shutdown)
   process.on('SIGTERM', shutdown)
+}
+
+/**
+ * Run the interactive calibration wizard in a standalone mode.
+ */
+async function runCalibrationMode(midi: import('./midi/io.js').MidiIO): Promise<void> {
+  // Open the first available MIDI input port for calibration
+  const inputs = midi.listInputs()
+  if (inputs.length === 0) {
+    console.log('⚠ No MIDI input ports found. Connect a MIDI controller and try again.')
+    process.exit(1)
+  }
+
+  const opened = midi.openInput(0)
+  if (!opened) {
+    console.log(`⚠ Could not open MIDI input: ${inputs[0]}`)
+    process.exit(1)
+  }
+
+  console.log(`✓ MIDI input: ${inputs[0]}`)
+  console.log()
+
+  // Pass the name override so calibrate.ts uses it directly and saves only once
+  const profile = await runCalibration(midi, calibrateAsName ?? undefined)
+
+  const filename = profile.name
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '') + '.json'
+
+  console.log()
+  console.log('Calibration complete!')
+  console.log(`  Profile: ${profile.name}`)
+  console.log(`  File:    config/midi-devices/${filename}`)
+  console.log()
+  console.log(`Run again with --profile "${profile.name}" to use it.`)
+
+  midi.close()
+  process.exit(0)
 }
 
 main().catch((err) => {
