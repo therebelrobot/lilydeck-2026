@@ -21,13 +21,16 @@ import type { BaseQuality } from '../core/types.js'
 /**
  * A semantic control event produced by the DeviceController.
  *
- * Pad events use baseQualitySelect and modifierToggle.
+ * Pad press events use baseQualitySelect and modifierPress.
+ * Pad release events use baseQualityRelease and modifierRelease.
  */
 export type ControlEvent =
   | { type: 'rootNote'; note: number; velocity: number }
   | { type: 'rootNoteOff'; note: number }
   | { type: 'baseQualitySelect'; quality: BaseQuality }
+  | { type: 'baseQualityRelease'; quality: BaseQuality }
   | { type: 'modifierToggle'; modifier: ModifierKey }
+  | { type: 'modifierRelease'; modifier: ModifierKey }
   | { type: 'encoder'; action: { type: string; value: number } }
   | { type: 'sustain'; on: boolean }
   | { type: 'unknown'; raw: MidiMessage }
@@ -100,12 +103,26 @@ export class DeviceController {
 
     // ── Note Off ──
     if (msg.type === 'noteoff') {
+      if (msg.channel === this.profile.padChannel) {
+        // Pad released — look up in pad map and emit release event
+        const pad = this.padMap.get(msg.data1)
+        if (pad) {
+          if (pad.role.type === 'baseQuality') {
+            return { type: 'baseQualityRelease', quality: pad.role.quality }
+          }
+          if (pad.role.type === 'modifier') {
+            return { type: 'modifierRelease', modifier: pad.role.modifier }
+          }
+        }
+        return { type: 'unknown', raw: msg }
+      }
+
       if (msg.channel === this.profile.keyChannel) {
         if (this.isInKeyZone(msg.data1)) {
           return { type: 'rootNoteOff', note: msg.data1 }
         }
       }
-      // pad note-offs and out-of-zone are ignored
+      // out-of-zone note-offs are ignored
       return { type: 'unknown', raw: msg }
     }
 

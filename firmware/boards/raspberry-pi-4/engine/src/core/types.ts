@@ -47,6 +47,26 @@ export const MODIFIER_INTERVALS = {
   ninth: 14,
 } as const
 
+// ── Chord density levels ────────────────────────────────────
+/**
+ * Density controls octave spread/doubling of the chord voicing.
+ * Levels 0–1 thin the base chord (fewer notes);
+ * level 2 is the standard triad (default);
+ * levels 3–5 thicken the voicing by doubling chord tones up an octave.
+ */
+export const DENSITY_LABELS = [
+  'Root only',       // 0
+  'Power chord',     // 1
+  'Triad',           // 2
+  'Octave root',     // 3
+  'Octave root+5th', // 4
+  'Full spread',     // 5
+] as const
+
+export const DENSITY_MIN = 0
+export const DENSITY_MAX = 5
+export const DENSITY_DEFAULT = 2
+
 // ── Pad action types ────────────────────────────────────────
 /** Pad group in device profile */
 export type PadGroup = 'base' | 'modifier'
@@ -205,6 +225,8 @@ export interface EngineState {
   arp: ArpConfig
   /** Strum settings */
   strum: StrumConfig
+  /** Chord density level (0-5, default 2 = triad) */
+  chordDensity: number
   /** Whether bass note is enabled */
   bassEnabled: boolean
   /** Currently sounding MIDI notes (for note-off tracking) */
@@ -235,6 +257,7 @@ export function createDefaultState(): EngineState {
       direction: 'down',
       velocityDecay: 0.15,
     },
+    chordDensity: DENSITY_DEFAULT,
     bassEnabled: true,
     activeNotes: new Map(),
   }

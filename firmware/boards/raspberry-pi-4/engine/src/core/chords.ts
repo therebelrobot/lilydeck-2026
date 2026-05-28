@@ -9,6 +9,7 @@ import {
   BASE_INTERVALS,
   MODIFIER_INTERVALS,
   SCALES,
+  DENSITY_DEFAULT,
   type BaseQuality,
   type ChordModifiers,
   type EngineState,
@@ -46,44 +47,92 @@ const BASE_SUFFIX: Record<BaseQuality, string> = {
 }
 
 /**
- * Resolve the current base quality + modifiers into a concrete
+ * Resolve the current base quality + modifiers + density into a concrete
  * set of intervals and a display name.
+ *
+ * Density controls octave spread/doubling:
+ *   0 = root only, 1 = power chord (root + 5th), 2 = triad (default),
+ *   3 = triad + root doubled up octave, 4 = root + 5th doubled up octave,
+ *   5 = full spread (all chord tones doubled up octave).
+ *
+ * Flow: base intervals → thin by density → add modifiers → dedupe/sort
+ *       → thicken by density (octave doublings) → final intervals.
  */
 export function resolveChord(
   base: BaseQuality | null,
   modifiers: ChordModifiers,
+  density: number = DENSITY_DEFAULT,
 ): ResolvedChord {
   const quality: BaseQuality = base ?? 'major'
+  const baseIntervals = BASE_INTERVALS[quality]
 
-  // Step 1: Start with base intervals
-  const intervals = [...BASE_INTERVALS[quality]]
+  // ── Step 1: Thin base intervals by density ──
+  let thinned: number[]
+  if (density <= 0) {
+    // Root only from base
+    thinned = [0]
+  } else if (density === 1) {
+    // Power chord: root + 5th from base (3rd element is the 5th
+    // for most qualities; fall back to 7 semitones for safety)
+    const fifth = baseIntervals.length >= 3 ? baseIntervals[2] : 7
+    thinned = [0, fifth]
+  } else {
+    // Density >= 2: keep all base intervals
+    thinned = [...baseIntervals]
+  }
 
-  // Step 2: Apply modifiers
+  // ── Step 2: Add modifier intervals (always applied regardless of density) ──
   if (modifiers.sixth) {
-    intervals.push(MODIFIER_INTERVALS.sixth) // 9
+    thinned.push(MODIFIER_INTERVALS.sixth) // 9
   }
 
   // m7 and M7 are mutually exclusive (enforced at toggle time,
   // but double-check here — M7 wins if both somehow set)
   if (modifiers.majorSeventh) {
-    intervals.push(MODIFIER_INTERVALS.majorSeventh) // 11
+    thinned.push(MODIFIER_INTERVALS.majorSeventh) // 11
   } else if (modifiers.minorSeventh) {
-    intervals.push(MODIFIER_INTERVALS.minorSeventh) // 10
+    thinned.push(MODIFIER_INTERVALS.minorSeventh) // 10
   }
 
   if (modifiers.ninth) {
-    intervals.push(MODIFIER_INTERVALS.ninth) // 14
+    thinned.push(MODIFIER_INTERVALS.ninth) // 14
 
     // 9th implies a 7th if no 7th or 6th is explicitly active
     if (!modifiers.minorSeventh && !modifiers.majorSeventh && !modifiers.sixth) {
-      intervals.push(MODIFIER_INTERVALS.minorSeventh) // implied m7
+      thinned.push(MODIFIER_INTERVALS.minorSeventh) // implied m7
     }
   }
 
-  // Step 3: Sort and deduplicate
+  // ── Step 3: Deduplicate and sort ──
+  const coreIntervals = [...new Set(thinned)].sort((a, b) => a - b)
+
+  // ── Step 4: Thicken by density (octave doublings) ──
+  const intervals = [...coreIntervals]
+  if (density >= 3) {
+    // Double the root up one octave (+12)
+    intervals.push(0 + 12)
+  }
+  if (density >= 4) {
+    // Double the 5th up one octave (+12)
+    // Use the 5th from the base intervals (3rd element), fall back to 7
+    const fifth = baseIntervals.length >= 3 ? baseIntervals[2] : 7
+    intervals.push(fifth + 12)
+  }
+  if (density >= 5) {
+    // Double ALL core chord tones up one octave
+    // (root and 5th already added at density 3–4, add the rest)
+    const fifth = baseIntervals.length >= 3 ? baseIntervals[2] : 7
+    for (const interval of coreIntervals) {
+      if (interval !== 0 && interval !== fifth) {
+        intervals.push(interval + 12)
+      }
+    }
+  }
+
+  // Final deduplicate and sort
   const uniqueIntervals = [...new Set(intervals)].sort((a, b) => a - b)
 
-  // Step 4: Generate display suffix
+  // ── Step 5: Generate display suffix ──
   const displaySuffix = buildDisplaySuffix(quality, modifiers)
 
   return {
@@ -276,13 +325,15 @@ export function buildChord(
   // Key mode: snap to scale and set diatonic quality
   if (state.keyMode.enabled) {
     const snapped = snapToKey(rootMidi, state.keyMode.root, state.keyMode.scale)
-    effectiveRoot = snapped.snappedNote
-    // Key Mode sets the base quality; user modifiers are preserved
+    // Quality-only snapping: the user's pressed note is always the chord root.
+    // Key Mode only affects which chord quality is auto-selected based on the
+    // nearest scale degree — it does NOT replace the root note.
+    effectiveRoot = rootMidi
     effectiveBase = snapped.baseQuality
   }
 
-  // Resolve intervals from base + modifiers
-  const resolved = resolveChord(effectiveBase, effectiveModifiers)
+  // Resolve intervals from base + modifiers + density
+  const resolved = resolveChord(effectiveBase, effectiveModifiers, state.chordDensity)
 
   // Build raw chord notes from intervals
   let chordNotes = resolved.intervals.map((interval) => effectiveRoot + interval)

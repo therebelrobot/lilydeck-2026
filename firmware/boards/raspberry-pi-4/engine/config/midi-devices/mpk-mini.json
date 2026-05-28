@@ -96,23 +96,23 @@
     },
     {
       "cc": 3,
+      "action": "keyRoot",
+      "label": "Key Root"
+    },
+    {
+      "cc": 4,
       "action": "scaleSelect",
       "label": "Scale Select"
     },
     {
-      "cc": 4,
+      "cc": 5,
       "action": "performanceMode",
       "label": "Performance Mode"
     },
     {
-      "cc": 5,
+      "cc": 6,
       "action": "strumSpeed",
       "label": "Strum Speed"
-    },
-    {
-      "cc": 6,
-      "action": "arpOctaves",
-      "label": "Arp Octaves"
     },
     {
       "cc": 7,

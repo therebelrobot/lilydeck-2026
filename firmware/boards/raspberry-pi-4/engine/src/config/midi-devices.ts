@@ -89,6 +89,7 @@ export type EncoderAction =
   | 'strumSpeed'
   | 'arpOctaves'
   | 'volume'
+  | 'chordDensity'
   | 'custom' // reserved for future expansion
 
 // ── Paths ───────────────────────────────────────────────────
